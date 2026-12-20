@@ -136,6 +136,8 @@ export const HostResourcesSnapshot = Schema.Struct({
   sampledAt: NonNegativeInt,
   cpuUtilization: Schema.NullOr(Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
   cpuCount: NonNegativeInt,
+  /** Fraction of the last minute fully stalled on I/O (Linux PSI). Older servers omit it. */
+  ioPressure: Schema.optionalKey(Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
   availableMemoryBytes: NonNegativeInt,
   totalMemoryBytes: NonNegativeInt,
   /** Absent from older servers. */

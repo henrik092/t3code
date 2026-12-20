@@ -1038,6 +1038,21 @@ const make = Effect.fn("makeHostResources")(function* () {
     );
   });
 
+  // Shared by both sampling paths. Host PSI can count idle io_uring threads as stalled.
+  const readIoFull = Effect.fnUntraced(function* (
+    agentsSlice: string | undefined,
+    cgroup: string | null,
+  ) {
+    if (platform !== "linux") return null;
+    const root = yield* cgroupRoot;
+    const path = agentsSlice === undefined ? cgroup : `${root}${agentsSlice}`;
+    const psi =
+      (path === null ? "" : yield* readFile(`${path}/io.pressure`)) ||
+      (yield* readFile(`${root}/io.pressure`)) ||
+      (yield* readFile("/proc/pressure/io"));
+    return psiAverage(psi, "full", "avg60");
+  });
+
   // Untraced: it runs every few seconds while a client listens.
   const samplePressure = Effect.fnUntraced(function* () {
     const linux = platform === "linux";
@@ -1050,13 +1065,7 @@ const make = Effect.fn("makeHostResources")(function* () {
       serverCgroupPath === null ? "" : yield* readFile(`${serverCgroupPath}/memory.pressure`);
     const memoryPsi = linux ? serverMemoryPsi || (yield* readFile("/proc/pressure/memory")) : "";
     const cpuPsi = linux ? yield* readFile("/proc/pressure/cpu") : "";
-    // Host I/O PSI counts threads idling on io_uring (e.g. Ghostty) as stalled with the disk idle.
-    const ioCgroup = agents === undefined ? serverCgroupPath : `${root}${agents.slice}`;
-    const ioPsi = linux
-      ? (ioCgroup === null ? "" : yield* readFile(`${ioCgroup}/io.pressure`)) ||
-        (yield* readFile(`${root}/io.pressure`)) ||
-        (yield* readFile("/proc/pressure/io"))
-      : "";
+    const ioFull = yield* readIoFull(agents?.slice, serverCgroupPath);
     const agentsPsi =
       agents === undefined ? "" : yield* readFile(`${root}${agents.slice}/memory.pressure`);
     // The real root cgroup (WSL2 without systemd) has no memory.max; a container's own root does.
@@ -1119,7 +1128,7 @@ const make = Effect.fn("makeHostResources")(function* () {
           : Number(memoryAvailable) / Number(memoryTotal),
       darwinMemoryLevel,
       cpuSome,
-      ioFull: psiAverage(ioPsi, "full", "avg60"),
+      ioFull,
       loadPerCpu,
       cpuIdle,
       diskFreeBytes: disk?.free ?? null,
@@ -1308,9 +1317,11 @@ const make = Effect.fn("makeHostResources")(function* () {
       availableMemoryBytes = darwinAvailableMemory(output) ?? availableMemoryBytes;
     }
     // Agents in a slice outside the server's cgroup use host memory, not the server's memory.max.
-    const agents = cgroup ? yield* agentScope.controlGroups : undefined;
+    const agents = platform === "linux" ? yield* agentScope.controlGroups : undefined;
     const agentsOutsideServer =
-      agents !== undefined && !`${yield* cgroupRoot}${agents.slice}/`.startsWith(`${cgroup}/`);
+      cgroup !== null &&
+      agents !== undefined &&
+      !`${yield* cgroupRoot}${agents.slice}/`.startsWith(`${cgroup}/`);
     const memoryMax =
       cgroup && !agentsOutsideServer
         ? cgroupNumber(yield* readFile(`${cgroup}/memory.max`), /^(\d+)$/m)
@@ -1330,11 +1341,13 @@ const make = Effect.fn("makeHostResources")(function* () {
         memoryMax - (memoryCurrent - reclaimable),
       );
     }
+    const ioFull = yield* readIoFull(agents?.slice, cgroup);
     const { disk, disks } = yield* sampleDisks;
     return {
       sampledAt: DateTime.toEpochMillis(yield* DateTime.now),
       cpuUtilization,
       cpuCount,
+      ...(ioFull !== null && ioFull <= 100 ? { ioPressure: ioFull / 100 } : {}),
       availableMemoryBytes: Math.min(totalMemoryBytes, Math.max(0, availableMemoryBytes)),
       totalMemoryBytes,
       diskFreeBytes: disk?.free ?? null,

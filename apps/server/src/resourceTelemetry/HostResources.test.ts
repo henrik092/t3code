@@ -817,12 +817,13 @@ describe("HostResources pressure on Linux", () => {
   it.effect("grades the agents' I/O pressure, not the host's", () =>
     Effect.gen(function* () {
       expect((yield* readPressure).io).toBe("none");
+      expect((yield* read).ioPressure).toBe(0.05);
     }).pipe(
       Effect.provide(
         pressured({
           "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
           "/proc/pressure/io": ["some avg10=66.00 avg60=67.00\nfull avg10=63.00 avg60=61.00\n"],
-          "/sys/fs/cgroup/agents/io.pressure": ["some avg10=0.00\nfull avg10=0.00\n"],
+          "/sys/fs/cgroup/agents/io.pressure": ["some avg60=8.00\nfull avg10=2.00 avg60=5.00\n"],
         }),
       ),
     ),

@@ -34,6 +34,17 @@ describe("load balancing shared project machines", () => {
     expect(chooseLoadBalancedEnvironment(candidates.slice(0, 2), now)).toBe("idle");
   });
 
+  it("lets spare capacity outweigh uptime and shifts work back when I/O stalls", () => {
+    const desktop = { environmentId: "desktop", resources, weight: 50, alwaysOn: false };
+    const server = { environmentId: "server", resources, weight: 50, alwaysOn: true };
+    expect(chooseLoadBalancedEnvironment([desktop, server], now)).toBe("server");
+
+    const stalled = { ...server, resources: { ...resources, ioPressure: 0.25 } };
+    expect(chooseLoadBalancedEnvironment([stalled, desktop], now)).toBe("desktop");
+    const busy = { ...desktop, resources: { ...resources, cpuUtilization: 0.8 } };
+    expect(chooseLoadBalancedEnvironment([stalled, busy], now)).toBe("server");
+  });
+
   it("rejects stale, unknown, excluded and saturated machines", () => {
     expect(
       chooseLoadBalancedEnvironment(
